@@ -78,5 +78,15 @@ services:
     environment:
       HTTP_PORT: 8080
 
+  kafka-ui:
+    image: ghcr.io/kafbat/kafka-ui:latest   # pin a release tag after it works
+    container_name: kafka_ui
+    ports:
+      - "8090:8080"                 # browser on 8090; 8081/8082 are your apps
+    environment:
+      KAFKA_CLUSTERS_0_NAME: local
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:29092   # internal listener
+    depends_on:
+      - kafka
 volumes:
   kafka-data:
