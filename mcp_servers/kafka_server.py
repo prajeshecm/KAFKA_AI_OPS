@@ -93,6 +93,44 @@ def get_consumer_lag(group: str) -> dict:
         log("    [lag] 12. watermark reader closed")
 
 
+@mcp.tool()
+def describe_consumer_group(group: str) -> dict:
+    """Describe a Kafka consumer group: its state, active members, their hosts and partition assignments.
+    Use this to find out WHY a group is lagging, for example no active consumers or a rebalance.
+
+    Args:
+        group: Consumer group id, for example orders-consumer.
+    """
+    log(f"    [group] 1. start: group={group}")
+
+    admin = AdminClient({"bootstrap.servers": KAFKA_BOOTSTRAP})        # read-only admin client
+    log("    [group] 2. admin client created")
+
+    futures = admin.describe_consumer_groups([group])                  # one request for this group
+    log("    [group] 3. describe request sent")
+
+    desc = futures[group].result(timeout=10)                           # wait for the broker's reply
+    log(f"    [group] 4. broker replied: state = {desc.state}")
+
+    members = []
+    for m in desc.members:                                             # one entry per running consumer
+        partitions = [f"{tp.topic}[{tp.partition}]" for tp in m.assignment.topic_partitions]
+        members.append({"client_id": m.client_id, "host": m.host, "partitions": partitions})
+        log(f"    [group]    member {m.client_id} on {m.host} owns {partitions}")
+    log(f"    [group] 5. active members = {len(members)}")
+
+    result = {
+        "group": group,
+        "state": str(desc.state).split(".")[-1],                       # e.g. STABLE, EMPTY, PREPARING_REBALANCING
+        "active_members": len(members),
+        "members": members,
+        "assignor": desc.partition_assignor,                           # how partitions are split
+        "coordinator": f"{desc.coordinator.host}:{desc.coordinator.port}",
+    }
+    log(f"    [group] 6. returning {result}")
+    return result
+
+
 if __name__ == "__main__":
     transport = os.getenv("MCP_TRANSPORT", "stdio")        # stdio by default, http when asked
     log(f"[server] transport = {transport}")
