@@ -1,0 +1,154 @@
+"""incident_graph_live.py - B5: a hand-built LangGraph incident investigation.
+
+Flow: START -> investigate -> (tools -> investigate)* -> diagnose -> END
+"""
+import os
+import sys
+import asyncio
+from typing import Annotated, TypedDict
+
+from dotenv import load_dotenv
+from langchain.chat_models import init_chat_model
+from langgraph.graph import StateGraph, START, END
+from langgraph.graph.message import add_messages
+from langgraph.prebuilt import ToolNode
+
+# Make agents/langchain importable, then reuse the retry-safe MCP loader
+sys.path.append(os.path.join(os.path.dirname(__file__), "..", "langchain"))
+from lc_mcp_agent import load_mcp_tools_safe
+print("[import] load_mcp_tools_safe imported")
+
+
+# ---------------------------------------------------------------
+# State: everything the graph knows about one incident
+# ---------------------------------------------------------------
+class IncidentState(TypedDict):
+    alert: str
+    messages: Annotated[list, add_messages]     # model + tool messages, appended by the reducer
+    diagnosis: str                              # final root cause, set by the diagnose node
+
+
+# ---------------------------------------------------------------
+# Node 1: the model decides what to check next
+# ---------------------------------------------------------------
+def make_investigate_node(llm_with_tools):
+    """Factory: returns a node with the tool-aware model inside it."""
+    print(f"[investigate]  make_investigate_node started .....")
+
+    async def investigate(state: IncidentState) -> dict:
+        print(f"[investigate] STARTED +======================")
+        print(f"[investigate] {len(state['messages'])} message(s) so far is {dump_messages(state['messages'])}  ")
+        reply = await llm_with_tools.ainvoke(state["messages"])    # model sees the whole history
+        print(f"[investigate] model requested {len(reply.tool_calls)} tool call(s)")
+        for call in reply.tool_calls:
+            print(f"[investigate]   - {call['name']} {call['args']}")
+        return {"messages": [reply]}                               # appended to history
+
+    return investigate
+
+
+# ---------------------------------------------------------------
+# Node 2: run the tool calls the model asked for
+# ---------------------------------------------------------------
+def make_tools_node(tools):
+    """Factory: returns a node that executes tool calls via MCP."""
+    tool_node = ToolNode(tools)                     # prebuilt: reads tool_calls, runs them, returns ToolMessages
+    print(f"[build] ToolNode created with {len(tools)} tool(s)")
+
+    async def run_tools(state: IncidentState, config) -> dict:
+        print(f"[make_tools_node] STARTED +======================")
+        last = state["messages"][-1]                # the model's latest reply
+        print(f"[tools] running {len(last.tool_calls)} tool call(s)")
+        result = await tool_node.ainvoke(state, config)   # pass the graph's runtime config along
+        for msg in result["messages"]:
+            print(f"[tools]   - {msg.name}: {str(msg.content)[:80]}")
+        return result                               # {"messages": [ToolMessage, ...]}
+
+    return run_tools
+
+
+# ---------------------------------------------------------------
+# Router: tools or diagnose?
+# ---------------------------------------------------------------
+def route_after_investigate(state: IncidentState) -> str:
+    print(f"[route_after_investigate] STARTED +======================")
+    last = state["messages"][-1]
+    if last.tool_calls:
+        print(f"[router] {len(last.tool_calls)} tool call(s) -> tools")
+        return "tools"
+    print("[router] no tool calls -> diagnose")
+    return "diagnose"
+
+
+# ---------------------------------------------------------------
+# Node 3: save the final answer as the diagnosis
+# ---------------------------------------------------------------
+def diagnose(state: IncidentState) -> dict:
+    print(f"[diagnose] STARTED +======================")
+    answer = state["messages"][-1].text             # text only, thinking blocks skipped
+    print(f"[diagnose] saving diagnosis ({len(answer)} chars)")
+    return {"diagnosis": answer}
+
+
+# ---------------------------------------------------------------
+# Build the graph
+# ---------------------------------------------------------------
+async def build_graph():
+    """Wire the nodes together: START -> investigate -> (tools -> investigate)* -> diagnose -> END."""
+    print("[build] building graph started ==========")
+    tools = await load_mcp_tools_safe()
+    print(f"[Tool loaded ]{len(tools)} tool(s) from MCP server")
+    llm = init_chat_model(os.environ["ANTHROPIC_MODEL"], model_provider="anthropic")
+    print(f"[build: setting llm ] model and {len(tools)} tool(s) ready")
+
+    builder = StateGraph(IncidentState)
+    builder.add_node("investigate", make_investigate_node(llm.bind_tools(tools)))
+    builder.add_node("tools", make_tools_node(tools))
+    builder.add_node("diagnose", diagnose)
+    print("[build] 3 nodes added")
+
+    builder.add_edge(START, "investigate")
+    builder.add_conditional_edges("investigate", route_after_investigate)   # tools or diagnose
+    builder.add_edge("tools", "investigate")                                # loop back
+    builder.add_edge("diagnose", END)
+    print("[build] edges added")
+
+    graph = builder.compile()
+    print("[build] graph compiled")
+    return graph
+
+
+# ---------------------------------------------------------------
+# Run one investigation
+# ---------------------------------------------------------------
+async def main():
+    load_dotenv()
+    print("[setup] .env loaded Successfully")
+
+    graph = await build_graph()
+
+    start = {"alert": "ConsumerLagHigh on orders-consumer",
+             "messages": [("user", "Alert: ConsumerLagHigh on orders-consumer. Investigate the cause.")],
+             "diagnosis": ""}
+    print("[run] starting investigation =====")
+
+    final = await graph.ainvoke(start, config={"recursion_limit": 15})   # hard cap on steps
+    print(f"\n[run] finished with {len(final['messages'])} messages")
+    print(f"[run] DIAGNOSIS:\n{final['diagnosis']}")
+
+import json
+
+
+def dump_messages(messages) -> str:
+    """Convert LangChain messages to pretty JSON for printing."""
+    out = []
+    for m in messages:
+        if hasattr(m, "model_dump"):                   # a real message object (HumanMessage, AIMessage...)
+            out.append(m.model_dump(exclude_none=True))
+        else:                                          # a plain tuple like ("user", "...")
+            out.append({"role": m[0], "content": m[1]})
+    return json.dumps(out, indent=2, default=str)     # default=str handles anything not JSON-native
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
