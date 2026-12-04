@@ -12,6 +12,17 @@ from langchain.chat_models import init_chat_model
 from langgraph.graph import StateGraph, START, END
 from langgraph.graph.message import add_messages
 from langgraph.prebuilt import ToolNode
+from langgraph.checkpoint.memory import InMemorySaver 
+
+from langchain_core.messages import SystemMessage
+from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
+
+SYSTEM_PROMPT = """You are a Kafka on-call engineer investigating alerts with read-only tools.
+            Rules:
+            - Base every claim on tool results; say what you could not check.
+            - An empty or missing lag metric can mean no committed offsets yet (fresh cluster, no traffic),
+            not a broken rule. Check topic offsets and group state before concluding something is broken.
+            - Distinguish 'healthy now', 'no data yet' and 'broken', and state your confidence."""
 
 # Make agents/langchain importable, then reuse the retry-safe MCP loader
 sys.path.append(os.path.join(os.path.dirname(__file__), "..", "langchain"))
@@ -93,7 +104,7 @@ def diagnose(state: IncidentState) -> dict:
 # ---------------------------------------------------------------
 # Build the graph
 # ---------------------------------------------------------------
-async def build_graph():
+async def build_graph(checkpointer=None):
     """Wire the nodes together: START -> investigate -> (tools -> investigate)* -> diagnose -> END."""
     print("[build] building graph started ==========")
     tools = await load_mcp_tools_safe()
@@ -113,7 +124,7 @@ async def build_graph():
     builder.add_edge("diagnose", END)
     print("[build] edges added")
 
-    graph = builder.compile()
+    graph = builder.compile(checkpointer=checkpointer)
     print("[build] graph compiled")
     return graph
 
@@ -122,19 +133,54 @@ async def build_graph():
 # Run one investigation
 # ---------------------------------------------------------------
 async def main():
+
     load_dotenv()
-    print("[setup] .env loaded Successfully")
+    print("[setup] .env loaded")
 
-    graph = await build_graph()
+    # Durable checkpointer: state is saved to a file, so it survives the process ending
+    async with AsyncSqliteSaver.from_conn_string("checkpoints.db") as checkpointer:
+        print("[setup] SQLite checkpointer opened: checkpoints.db")
 
-    start = {"alert": "ConsumerLagHigh on orders-consumer",
-             "messages": [("user", "Alert: ConsumerLagHigh on orders-consumer. Investigate the cause.")],
-             "diagnosis": ""}
-    print("[run] starting investigation =====")
+        graph = await build_graph(checkpointer)
+        print("[setup] graph built")
 
-    final = await graph.ainvoke(start, config={"recursion_limit": 15})   # hard cap on steps
-    print(f"\n[run] finished with {len(final['messages'])} messages")
-    print(f"[run] DIAGNOSIS:\n{final['diagnosis']}")
+        # One thread per incident; the same thread_id continues the same incident
+        config = {"configurable": {"thread_id": "incident-0099"},
+                    "recursion_limit": 15}                     # hard cap on steps
+        print(f"[run] thread_id = {config['configurable']['thread_id']}")
+
+        # Before running: does this thread already have saved state?
+        existing = await graph.aget_state(config)
+        saved = len(existing.values.get("messages", []))
+        print(f"[resume-check] saved messages={saved} next={existing.next}")
+
+        if existing.next:
+            # Interrupted run: a step is still pending, so continue from the last checkpoint
+            start = None
+            print(f"[run] RESUMING interrupted run at {existing.next}")
+        elif saved == 0:
+            # New thread: send the system prompt once, at the start
+            start = {"alert": "ConsumerLagHigh on orders-consumer",
+                        "messages": [SystemMessage(SYSTEM_PROMPT),
+                                    ("user", "Alert: ConsumerLagHigh on orders-consumer. Investigate the cause.")],
+                        "diagnosis": ""}
+            print("[run] new thread: system prompt added")
+        else:
+            # Existing thread: add only a follow-up; the system prompt is already saved
+            start = {"messages": [("user", "Check again: is the lag still there?")]}
+            print("[run] existing thread: follow-up appended to saved history")
+
+        final = await graph.ainvoke(start, config=config)
+        print(f"\n[run] finished with {len(final['messages'])} messages")
+        print(f"[run] DIAGNOSIS:\n{final.get('diagnosis', '')[:300]}")
+
+        # Walk the saved checkpoints, newest first
+        print("\n[history] checkpoints saved for this thread:")
+        async for snap in graph.aget_state_history(config):
+            print(f"[checkpoint] id={snap.config['configurable']['checkpoint_id'][:8]} "
+                    f"step={snap.metadata.get('step')} next={snap.next} "
+                    f"messages={len(snap.values.get('messages', []))} "
+                    f"saved={snap.created_at}")
 
 import json
 

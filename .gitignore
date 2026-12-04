@@ -8,3 +8,14 @@ __pycache__/
 .DS_Store
 
 .env
+
+
+### LangGraph Checkpoints / SQLite ###
+checkpoints.db
+checkpoints.db-*
+*.sqlite
+*.sqlite3
+
+# macOS
+.DS_Store
+**/.DS_Store
