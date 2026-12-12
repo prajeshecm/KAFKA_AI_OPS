@@ -48,3 +48,19 @@ jobs:
       - name: Maven verify
         working-directory: platform/apps/${{ matrix.app }}
         run: ./mvnw -B verify
+
+  agent-tests:
+    name: Agent unit tests (pytest)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: agents/langgraph      # same folder you run pytest from locally
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: agents/requirements.txt
+      - run: pip install -r ../requirements.txt pytest
+      - run: python -m pytest tests -v

@@ -30,6 +30,19 @@ services:
     volumes:
       - kafka-data:/var/lib/kafka/data
 
+  kafka-mcp:
+    build: ./mcp_servers              # uses mcp_servers/Dockerfile
+    image: kafka-mcp:local
+    container_name: kafka_mcp
+    ports:
+      - "127.0.0.1:8000:8000/tcp"     # MCP over HTTP (JSON-RPC), only your Mac can reach it
+    environment:
+      KAFKA_BOOTSTRAP: kafka:29092    # internal listener, inside the Docker network
+    depends_on:
+      - kafka
+    restart: unless-stopped           # comes back if it crashes
+
+
   consumer:
     build: ./platform/apps/consumer
     container_name: consumer
