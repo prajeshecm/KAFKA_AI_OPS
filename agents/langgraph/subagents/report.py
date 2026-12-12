@@ -14,6 +14,8 @@ class SubagentReport(BaseModel):
     findings: list[Finding] = Field(description="Each conclusion with its evidence")
     could_not_check: list[str] = Field(description="Checks that failed or had no data")
     confidence: Literal["low", "medium", "high"]
+    status: Literal["ok", "partial", "unavailable"] = Field(description="ok = tools returned data; partial = some calls failed; unavailable = no data"
+)
 
 def select_tools(all_tools, allowed: set[str]):
     """Least privilege: keep only the tools this subagent is allowed to use."""

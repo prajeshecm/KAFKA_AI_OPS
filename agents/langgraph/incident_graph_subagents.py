@@ -19,9 +19,12 @@ from subagents.supervisor import make_supervisor_node
 sys.path.append(os.path.join(os.path.dirname(__file__), "..", "langchain"))
 from lc_mcp_agent import load_mcp_tools_safe
 from subagents.routing import route_after_checks
+from subagents.kafka_agent import make_kafka_subagent
+from subagents.prometheus_agent import make_prometheus_subagent
+from subagents.delegate import make_delegate_tools
 
 
-THREAD_ID = "incident-sub-004"          # one thread per incident
+THREAD_ID = "incident-sub-005"          # one thread per incident
 
 
 # ---------------------------------------------------------------
@@ -31,7 +34,7 @@ class IncidentState(TypedDict):
     alert: str
     messages: Annotated[list, add_messages]
     diagnosis: str
-    reports: Annotated[list, operator.add]     # parallel nodes each add a report; lists are joined
+    reports: Annotated[list, operator.add]     # operator.add is the reducer ,parallel nodes each add a report; lists are joined
 
 
 # ---------------------------------------------------------------
@@ -66,11 +69,16 @@ async def build_graph(checkpointer=None):
     llm = init_chat_model(os.environ["ANTHROPIC_MODEL"], model_provider="anthropic")
 
     builder = StateGraph(IncidentState)
-    builder.add_node("kafka_check", make_kafka_check_node(llm, tools))
-    builder.add_node("prometheus_check", make_prometheus_check_node(llm, tools))
+    # Build each subagent ONCE (single source of truth)
+    kafka_agent = make_kafka_subagent(llm, tools)
+    prometheus_agent = make_prometheus_subagent(llm, tools)
+    delegate_tools = make_delegate_tools(kafka_agent, prometheus_agent)
+
+    builder.add_node("kafka_check", make_kafka_check_node(kafka_agent))
+    builder.add_node("prometheus_check", make_prometheus_check_node(prometheus_agent))
+    builder.add_node("triage", lambda state: {})
+    builder.add_node("supervisor", make_supervisor_node(llm, delegate_tools))
     builder.add_node("diagnose", make_diagnose_node(llm))
-    builder.add_node("triage", lambda state: {})            # pass-through join point
-    builder.add_node("supervisor", make_supervisor_node(llm, tools))
     print("[build] 5 nodes added")
 
     builder.add_edge(START, "kafka_check")

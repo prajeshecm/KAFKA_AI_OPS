@@ -10,9 +10,9 @@ questions to resolve that. Ask at most 2 questions. Live Kafka state wins for th
 current situation; Prometheus wins for trends. Report what you resolved and what you could not."""
 
 
-def make_supervisor_node(llm, all_tools):
-    """Factory: builds the supervisor once; it can call the subagents as tools."""
-    agent = create_agent(llm, tools=make_delegate_tools(llm, all_tools),
+def make_supervisor_node(llm, delegate_tools):
+    """Factory: the supervisor gets the injected delegate tools."""
+    agent = create_agent(llm, tools=delegate_tools,
                          system_prompt=SUPERVISOR_PROMPT, response_format=SubagentReport)
     print("[supervisor] built")
 

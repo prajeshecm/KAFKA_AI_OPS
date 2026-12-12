@@ -3,13 +3,11 @@ from langchain_core.tools import tool
 
 from subagents.kafka_agent import make_kafka_subagent
 from subagents.prometheus_agent import make_prometheus_subagent
+from langchain_core.tools import tool
 
 
-def make_delegate_tools(llm, all_tools):
-    """Build both subagents once, and return one tool per subagent for the supervisor."""
-    kafka_agent = make_kafka_subagent(llm, all_tools)
-    prometheus_agent = make_prometheus_subagent(llm, all_tools)
-    print("[delegate] both subagents built")
+def make_delegate_tools(kafka_agent, prometheus_agent):
+    """Return one tool per injected subagent."""
 
     @tool
     async def ask_kafka(task: str) -> str:
@@ -17,9 +15,8 @@ def make_delegate_tools(llm, all_tools):
         group state and active members. Write a self-contained task that names the consumer group."""
         print(f"[delegate] -> kafka: {task}")
         result = await kafka_agent.ainvoke({"messages": [("user", task)]})
-        report = result["structured_response"]                    # only the summary leaves
-        print(f"[delegate] <- kafka: {len(report.findings)} finding(s), "
-              f"confidence={report.confidence}, private messages={len(result['messages'])}")
+        report = result["structured_response"]
+        print(f"[delegate] <- kafka: status={report.status}, confidence={report.confidence}")
         return report.model_dump_json()
 
     @tool
@@ -29,8 +26,7 @@ def make_delegate_tools(llm, all_tools):
         print(f"[delegate] -> prometheus: {task}")
         result = await prometheus_agent.ainvoke({"messages": [("user", task)]})
         report = result["structured_response"]
-        print(f"[delegate] <- prometheus: {len(report.findings)} finding(s), "
-              f"confidence={report.confidence}, private messages={len(result['messages'])}")
+        print(f"[delegate] <- prometheus: status={report.status}, confidence={report.confidence}")
         return report.model_dump_json()
 
     print("[delegate] tools ready: ask_kafka, ask_prometheus")
