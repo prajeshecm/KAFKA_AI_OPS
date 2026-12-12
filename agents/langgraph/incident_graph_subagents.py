@@ -13,14 +13,15 @@ from langgraph.graph.message import add_messages
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 
 from subagents.nodes import make_kafka_check_node, make_prometheus_check_node
+from subagents.supervisor import make_supervisor_node
 
 # Reuse the retry-safe MCP loader from agents/langchain
 sys.path.append(os.path.join(os.path.dirname(__file__), "..", "langchain"))
 from lc_mcp_agent import load_mcp_tools_safe
+from subagents.routing import route_after_checks
 
 
-
-THREAD_ID = "incident-sub-001"          # one thread per incident
+THREAD_ID = "incident-sub-004"          # one thread per incident
 
 
 # ---------------------------------------------------------------
@@ -54,6 +55,7 @@ def make_diagnose_node(llm):
     return diagnose
 
 
+
 # ---------------------------------------------------------------
 # Build the graph: fan-out to two subagents, join at diagnose
 # ---------------------------------------------------------------
@@ -67,12 +69,21 @@ async def build_graph(checkpointer=None):
     builder.add_node("kafka_check", make_kafka_check_node(llm, tools))
     builder.add_node("prometheus_check", make_prometheus_check_node(llm, tools))
     builder.add_node("diagnose", make_diagnose_node(llm))
-    print("[build] 3 nodes added")
+    builder.add_node("triage", lambda state: {})            # pass-through join point
+    builder.add_node("supervisor", make_supervisor_node(llm, tools))
+    print("[build] 5 nodes added")
 
-    builder.add_edge(START, "kafka_check")                    # two edges from START = parallel
+    builder.add_edge(START, "kafka_check")
+    builder.add_edge(START, "prometheus_check")
+    builder.add_edge(["kafka_check", "prometheus_check"], "triage")     # join here now
+    builder.add_conditional_edges("triage", route_after_checks, ["supervisor", "diagnose"])     # supervisor or diagnose
+    builder.add_edge("supervisor", "diagnose")
+    builder.add_edge("diagnose", END)
+
+    """builder.add_edge(START, "kafka_check")                    # two edges from START = parallel
     builder.add_edge(START, "prometheus_check")
     builder.add_edge(["kafka_check", "prometheus_check"], "diagnose")   # join: wait for BOTH
-    builder.add_edge("diagnose", END)
+    builder.add_edge("diagnose", END)"""
     print("[build] edges added: parallel fan-out, then join")
 
     graph = builder.compile(checkpointer=checkpointer)
@@ -92,6 +103,13 @@ async def main():
 
         # Draw the design (B8b): paste this text into mermaid.live to see it
         print("[graph] Mermaid:\n" + graph.get_graph().draw_mermaid())
+
+        # Save the graph design as an image (B8b)
+        from pathlib import Path
+
+        DIAGRAM = Path(__file__).resolve().parents[2] / "docs" / "diagrams" / "graph_subagents.png"
+        DIAGRAM.write_bytes(graph.get_graph().draw_mermaid_png())
+        print(f"[graph] saved {DIAGRAM}")
 
         config = {"configurable": {"thread_id": THREAD_ID}, "recursion_limit": 15}
         existing = await graph.aget_state(config)

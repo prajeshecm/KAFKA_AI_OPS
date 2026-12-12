@@ -1,7 +1,7 @@
 """kafka_agent.py - B8: Kafka subagent, Admin API tools only."""
 import asyncio
 from langchain.agents import create_agent
-from subagents.report import SubagentReport
+from subagents.report import SubagentReport, select_tools
 
 KAFKA_PROMPT = """You are a Kafka specialist for consumer incidents.
 Use only your Kafka tools: consumer lag and consumer group state.
@@ -16,7 +16,7 @@ def make_kafka_subagent(llm, all_tools):
     """Own prompt, only the Kafka tools, structured report out."""
     tools = [t for t in all_tools if t.name in KAFKA_TOOLS]           # least privilege
     print(f"[kafka] tools given: {[t.name for t in tools]}")
-    agent = create_agent(llm, tools=tools, system_prompt=KAFKA_PROMPT,
+    agent = create_agent(llm, tools = select_tools(all_tools, KAFKA_TOOLS), system_prompt=KAFKA_PROMPT,
                          response_format=SubagentReport)
     print("[kafka] subagent built")
     return agent

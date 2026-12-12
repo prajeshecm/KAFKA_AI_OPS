@@ -17,7 +17,7 @@ from langgraph.prebuilt import ToolNode
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 
 from planning import make_plan_node, format_plan , update_plan
- 
+
 
 # The system prompt is set ONCE per thread and never changed afterwards:
 # saved thinking blocks are signed against it, so editing it breaks the thread.

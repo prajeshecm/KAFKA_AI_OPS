@@ -59,7 +59,7 @@ def validate_plan(plan: Plan, alert_group: str) -> list[PlanStep]:
         print(f"[validate] trimming {len(steps)} steps to {MAX_STEPS}")
         steps = steps[:MAX_STEPS]
 
-    # 4. A lag alert plan must check lag    
+    # 4. A lag alert plan must check lag
     if not any(s.tool == "get_consumer_lag" for s in steps):
         raise ValueError("plan never checks consumer lag")
 
@@ -87,4 +87,3 @@ def format_plan(plan: list[dict]) -> str:
     for i, p in enumerate(plan, 1):
         lines.append(f"{i}. [{p['status']}] {p['step']} (tool: {p['tool']})")
     return "\n".join(lines)
-
