@@ -1,0 +1,24 @@
+---
+config:
+  flowchart:
+    curve: linear
+---
+graph TD;
+	__start__([<p>__start__</p>]):::first
+	kafka_check(kafka_check)
+	prometheus_check(prometheus_check)
+	triage(triage)
+	supervisor(supervisor)
+	diagnose(diagnose)
+	__end__([<p>__end__</p>]):::last
+	__start__ --> kafka_check;
+	__start__ --> prometheus_check;
+	kafka_check --> triage;
+	prometheus_check --> triage;
+	supervisor --> diagnose;
+	triage -.-> diagnose;
+	triage -.-> supervisor;
+	diagnose --> __end__;
+	classDef default fill:#f2f0ff,line-height:1.2
+	classDef first fill-opacity:0
+	classDef last fill:#bfb6fc

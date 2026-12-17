@@ -1,0 +1,7 @@
+{
+  "dependencies": ["."],
+  "graphs": {
+    "incident": "./incident_graph_subagents.py:make_studio_graph"
+  },
+  "env": "../../.env"
+}
