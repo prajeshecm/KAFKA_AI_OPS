@@ -175,6 +175,21 @@ async def main():
         graph = await build_graph(checkpointer)
         print("[setup] graph built")
 
+        # Draw the design (B8b): paste this text into mermaid.live to see it
+        print("[graph:main] Mermaid:\n" + graph.get_graph().draw_mermaid())
+
+        # Save the graph design as an image (B8b)
+        from pathlib import Path
+
+        DIAGRAM = Path(__file__).resolve().parents[2] / "docs" / "diagrams" / "graph_singleagents.png"
+        DIAGRAM.write_bytes(graph.get_graph().draw_mermaid_png())
+        print(f"[graph:main] saved {DIAGRAM}")
+
+        # [graph:main] save Mermaid text next to the PNG, for the README
+        MMD = DIAGRAM.with_suffix(".mmd")
+        MMD.write_text(graph.get_graph().draw_mermaid())
+        print(f"[graph:main] saved {MMD}")
+
         # One thread per incident; the same thread_id continues the same incident
         config = {"configurable": {"thread_id": THREAD_ID},
                   "recursion_limit": 15}                     # hard cap on steps

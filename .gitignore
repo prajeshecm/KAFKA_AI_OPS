@@ -19,3 +19,7 @@ checkpoints.db-*
 # macOS
 .DS_Store
 **/.DS_Store
+
+# Editor and LangGraph Studio local data
+.vscode/
+.langgraph_api/

@@ -1,3 +1,82 @@
+## Architecture
+
+### Current design: parallel subagents (B8)
+
+An alert starts a **deterministic** LangGraph: code fans out to two specialist subagents in parallel,
+a code router (triage) checks their reports, and an LLM supervisor runs **only** when evidence is weak
+(a report not ok, low confidence, or missing). Diagram generated from code: `docs/diagrams/graph_subagents.mmd`.
+
+```mermaid
+---
+config:
+  flowchart:
+    curve: linear
+---
+graph TD;
+        __start__([<p>__start__</p>]):::first
+        kafka_check(kafka_check)
+        prometheus_check(prometheus_check)
+        triage(triage)
+        supervisor(supervisor)
+        diagnose(diagnose)
+        __end__([<p>__end__</p>]):::last
+        __start__ --> kafka_check;
+        __start__ --> prometheus_check;
+        kafka_check --> triage;
+        prometheus_check --> triage;
+        supervisor --> diagnose;
+        triage -.-> diagnose;
+        triage -.-> supervisor;
+        diagnose --> __end__;
+        classDef default fill:#f2f0ff,line-height:1.2
+        classDef first fill-opacity:0
+        classDef last fill:#bfb6fc
+```
+
+| Node | Decided by | What it does |
+|---|---|---|
+| `kafka_check` | Code (fan-out) | Kafka subagent: live group state and lag; loads the `consumer-lag-triage` skill on demand |
+| `prometheus_check` | Code (fan-out) | Prometheus subagent: exporter health, lag trend, produce vs consume rate |
+| `triage` | Code (router) | Joins both reports; routes on status, confidence and missing reports |
+| `supervisor` | LLM (only on escalation) | Asks specialists up to 2 sharp follow-ups through delegate tools |
+| `diagnose` | LLM | Combines reports: live Kafka wins for current state, Prometheus wins for trends |
+
+Solid arrows are fixed edges; dashed arrows are the router's choices.
+
+### Previous design: single agent (B5–B7)
+
+One agent planned, then looped over every tool itself. Diagram: `docs/diagrams/graph_single_agent.mmd`.
+
+```mermaid
+---
+config:
+  flowchart:
+    curve: linear
+---
+graph TD;
+	__start__(<p>__start__</p>)
+	plan(plan)
+	investigate(investigate)
+	tools(tools)
+	track(track)
+	diagnose(diagnose)
+	__end__(<p>__end__</p>)
+	__start__ --> plan;
+	plan --> investigate;
+	investigate --> __end__;
+	classDef default fill:#f2f0ff,line-height:1.2
+	classDef first fill-opacity:0
+	classDef last fill:#bfb6fc
+
+```
+
+**Why it changed:** the single agent let the model pick every step, and all raw tool output went into one
+shared history. The parallel design moves orchestration into code, so it is **cheaper** (fewer model calls),
+**faster** (Kafka and Prometheus run at the same time), **easier to test** (the router is pure code with
+unit tests), and it keeps model freedom only where it adds value.
+
+![Incident graph](docs/diagrams/graph_subagents.png)
+
 # Kafka AI Ops Copilot
 
 An AI operations copilot for Apache Kafka. It watches a real Kafka cluster, notices problems, and (in later milestones) investigates and fixes them safely with a human approving every change.
