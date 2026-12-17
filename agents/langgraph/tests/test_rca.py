@@ -2,9 +2,7 @@
 import pytest
 from pydantic import ValidationError
 
-from incident_graph_subagents import build_fallback_rca
-from rca import (RootCauseReport, Evidence, CounterEvidence, render_markdown)
-
+from rca import RootCauseReport, Evidence, CounterEvidence, build_fallback_rca, render_markdown
 
 def ev(tool="describe_consumer_group", source="kafka"):
     """Helper: one valid evidence item."""

@@ -27,7 +27,8 @@ from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_core.exceptions import OutputParserException
 from pydantic import ValidationError
 
-from rca import RootCauseReport, Evidence, render_markdown
+#from rca import RootCauseReport, Evidence, render_markdown
+from rca import RootCauseReport, render_markdown, build_fallback_rca
 
 MAX_RCA_RETRIES = 2
 
@@ -125,29 +126,6 @@ def make_diagnose_node_rca(llm):
     return diagnose
 
 
-def build_fallback_rca(reports: list, error: str) -> RootCauseReport:
-    """Safe report used when the model can't produce a valid RCA within the retry budget.
-
-    Args:
-        reports (list): The specialist reports from state.
-        error (str): The last validation error, kept for debugging.
-
-    Returns:
-        RootCauseReport: category=unknown, confidence=low, raw findings as evidence.
-    """
-    print(f"[diagnose:build_fallback_rca] building fallback, last error: {error[:120]}")
-    evidence = [
-        Evidence(source=r["area"] if r["area"] in ("kafka", "prometheus", "supervisor") else "supervisor",
-                 tool="subagent_report", observation=f["evidence"][:300])
-        for r in reports for f in r.get("findings", [])
-    ] or [Evidence(source="supervisor", tool="subagent_report", observation="no findings in any report")]
-    return RootCauseReport(
-        summary="Automated RCA failed validation: review the raw specialist reports",
-        category="unknown", root_cause="Not determined (RCA output failed validation)",
-        evidence_for=evidence, confidence="low",
-        could_not_check=[f"RCA validation error: {error[:300]}"],
-        next_steps=["Review the raw specialist reports", "Check the diagnose prompt against the validation error"],
-    )
 # ---------------------------------------------------------------
 # Build the graph: fan-out to two subagents, join at diagnose
 # ---------------------------------------------------------------
@@ -229,9 +207,6 @@ async def make_studio_graph():
 # ---------------------------------------------------------------
 async def main():
     # [graph:module] load config at import, so every entry point works (CLI, tests, Studio)
-
-
-
 
     async with AsyncSqliteSaver.from_conn_string("checkpoints.db") as checkpointer:
         graph = await build_graph(checkpointer)
